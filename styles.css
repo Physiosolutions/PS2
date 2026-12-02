@@ -5373,3 +5373,71 @@ padding: 10px 16px !important;
     color: var(--text-main);
     overflow-wrap: anywhere;
 }
+
+/* ===== Supervisor Overtime & Attendance: freeze Date + Day columns ===== */
+/* `overflow: hidden` on the generic premium table makes it the scroll
+   container for sticky cells, which stops them from sticking to the outer
+   grid scroller. Let this table delegate scrolling to its wrapper. */
+.premium-table.supervisor-ot-table {
+    overflow: visible;
+}
+
+/* Keeps the date and weekday visible while scrolling sideways through the
+   therapist columns. Offsets must match the fixed widths below. */
+#supervisorOTGridHeader tr:first-child th:nth-child(1),
+#supervisorOTGridBody tr td:nth-child(1) {
+    position: sticky;
+    left: 0;
+    width: 100px;
+    min-width: 100px;
+    max-width: 100px;
+    box-sizing: border-box;
+    white-space: nowrap;
+    z-index: 3;
+}
+
+#supervisorOTGridHeader tr:first-child th:nth-child(2),
+#supervisorOTGridBody tr td:nth-child(2) {
+    position: sticky;
+    left: 100px;
+    width: 62px;
+    min-width: 62px;
+    max-width: 62px;
+    box-sizing: border-box;
+    white-space: nowrap;
+    z-index: 3;
+}
+
+#supervisorOTGridHeader tr:first-child th:nth-child(1),
+#supervisorOTGridHeader tr:first-child th:nth-child(2) {
+    z-index: 7;
+}
+
+/* Sticky body cells need an opaque background so scrolled content does not
+   show through, and the hover tint must still apply on top of it. */
+#supervisorOTGridBody tr td:nth-child(1),
+#supervisorOTGridBody tr td:nth-child(2) {
+    background: var(--bg-surface);
+}
+
+#supervisorOTGridBody tr:hover td:nth-child(1),
+#supervisorOTGridBody tr:hover td:nth-child(2) {
+    background: var(--primary-light);
+}
+
+/* Footer labels use colspan="2", so the whole label stays pinned. */
+#supervisorOTGridFooter tr td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 5;
+    min-width: 162px;
+    background: var(--bg-surface);
+}
+
+/* A soft divider marks where the frozen columns end. */
+#supervisorOTGridHeader tr:first-child th:nth-child(2),
+#supervisorOTGridBody tr td:nth-child(2),
+#supervisorOTGridFooter tr td:first-child {
+    border-right: 1px solid var(--border);
+    box-shadow: 4px 0 6px -4px rgba(0, 0, 0, 0.18);
+}
