@@ -5888,9 +5888,23 @@ manager@physiosolutions.mv" spellcheck="true" autocomplete="on" autocorrect="on"
                                         Compare submitted therapist timesheets (Master OT) against supervisor daily logs
                                         (Admin Overtime Ledger) for discrepancies.</p>
                                 </div>
-                                <button class="action-btn" style="background:var(--primary);"
-                                    onclick="triggerActiveTimesheetComparison()" data-trans-key="⚡ Click Compare">⚡
-                                    Click Compare</button>
+                                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                    <select id="supervisorCompareRoleSelect"
+                                        onchange="onSupervisorCompareRoleChange()"
+                                        title="Filter the comparison by role"
+                                        style="padding:5px 8px; border-radius:6px; border:1px solid var(--border); background:var(--bg-inner); color:var(--text-body); font-family:inherit; font-size:10px; height:28px; max-width:180px;">
+                                        <option value="all">All Roles</option>
+                                    </select>
+                                    <select id="supervisorCompareTherapistSelect"
+                                        onchange="triggerActiveTimesheetComparison()"
+                                        title="Choose one therapist to compare, or all therapists in the selected role"
+                                        style="padding:5px 8px; border-radius:6px; border:1px solid var(--border); background:var(--bg-inner); color:var(--text-body); font-family:inherit; font-size:10px; height:28px; max-width:200px;">
+                                        <option value="all">All Therapists</option>
+                                    </select>
+                                    <button class="action-btn" style="background:var(--primary);"
+                                        onclick="triggerActiveTimesheetComparison()" data-trans-key="⚡ Click Compare">⚡
+                                        Click Compare</button>
+                                </div>
                             </div>
 
                             <div id="reconciliationComparisonReportBox" class="broadcast-alert-banner info hidden"
@@ -5916,7 +5930,8 @@ manager@physiosolutions.mv" spellcheck="true" autocomplete="on" autocorrect="on"
                                         <tr>
                                             <td colspan="6"
                                                 style="text-align:center; color:var(--text-muted); font-style:italic; padding:12px;">
-                                                Click "⚡ Click Compare" to verify active logs.</td>
+                                                Pick a role or a therapist and click "⚡ Click Compare" to verify
+                                                their active logs.</td>
                                         </tr>
                                     </tbody>
                                 </table>
@@ -11028,8 +11043,8 @@ manager@physiosolutions.mv" spellcheck="true" autocomplete="on" autocorrect="on"
         })();
     </script>
 
-<script src="cloud-sync.js"></script>
-<script src="app.js"></script>
+<script src="cloud-sync.js?v=20261202-2"></script>
+<script src="app.js?v=20261202-2"></script>
 <script src="universal_importer.js"></script>
 </body>
 

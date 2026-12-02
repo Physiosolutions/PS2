@@ -1005,6 +1005,24 @@
                         return entry && (entry.t === 'holiday' || entry.t === 'special');
                     }
 
+                    // Returns the calendar entry when the ISO date is a public holiday
+                    // or a special (non-working) day. Used by the overtime/attendance
+                    // grids so a holiday marked in the PS Calendar automatically shows
+                    // up in the Attendance Status column without a manual sync.
+                    function getPSCalHolidayEntry(isoDate) {
+                        if (!isoDate) return null;
+                        try {
+                            if (typeof initPSCal === 'function') initPSCal();
+                        } catch (e) { }
+                        let entry = null;
+                        try {
+                            if (typeof psCalData !== 'undefined' && psCalData) entry = psCalData[isoDate];
+                        } catch (e) { }
+                        if (!entry && window.syncedCalendarHolidays) entry = window.syncedCalendarHolidays[isoDate];
+                        if (entry && (entry.t === 'holiday' || entry.t === 'special')) return entry;
+                        return null;
+                    }
+
                     function isPSCalDayOff(ds) {
                         const entry = psCalData[ds];
                         const dp = ds.split('-');
@@ -2394,7 +2412,8 @@
                         NoPaid: "#f97316",
                         Maternity: "#ec4899",
                         Paternity: "#3b82f6",
-                        Special: "#14b8a6"
+                        Special: "#14b8a6",
+                        Holiday: "#fecaca"
                     };
                     // Global system sidebar ordering array
                     let globalSidebarOrder = [
@@ -6659,7 +6678,8 @@
                                     'No Paid Leave': globalStatusColors.NoPaid,
                                     'Maternity Leave': globalStatusColors.Maternity,
                                     'Paternity Leave': globalStatusColors.Paternity,
-                                    'Special Leave': globalStatusColors.Special
+                                    'Special Leave': globalStatusColors.Special,
+                                    'Holiday': globalStatusColors.Holiday
                                 };
                                 const bg = colorMap[type] || '#6b7280';
                                 li.innerHTML = `<strong>${item.employee}</strong> <span style="display:inline-block;font-size:10px;padding:2px 8px;border-radius:4px;background:${bg};color:#fff;font-weight:700;">${type.split(" ")[0]}</span>`;
@@ -17877,7 +17897,11 @@ function handleSimulatedPhotoChange(inputElement, event) {
     `;
                     }
                     function autoScanAndRegisterAllLayoutElements() {
-                        const textSelectors = 'button, label, th, h1, h2, h3, h4, h5, h6, p, option, span';
+                        // <option> is deliberately excluded: dropdown lists (the
+                        // attendance grid alone can hold thousands of options) were
+                        // being walked on every scan, which made large modules take
+                        // seconds to open. Option labels are translated when built.
+                        const textSelectors = 'button, label, th, h1, h2, h3, h4, h5, h6, p, span';
                         const textElements = document.querySelectorAll(textSelectors);
 
                         textElements.forEach(el => {
@@ -19518,7 +19542,7 @@ function handleSimulatedPhotoChange(inputElement, event) {
 
                     function getOtAttendanceOptions() {
                         const visibleLeaveTypes = getVisibleLeaveTypeSet();
-                        const options = ["Present", "Absent", "OFF"];
+                        const options = ["Present", "Absent", "OFF", "Holiday"];
                         const leaveStatusSources = [
                             { status: "Sick Leave", sources: ["Sick Leave", "Sick Leave (With MC)", "Sick Leave (Without MC)"] },
                             { status: "Annual Leave", sources: ["Annual Leave"] },
@@ -19559,7 +19583,10 @@ function handleSimulatedPhotoChange(inputElement, event) {
                             'special leave': 'Special Leave',
                             'present': 'Present',
                             'absent': 'Absent',
-                            'off': 'OFF'
+                            'off': 'OFF',
+                            'holiday': 'Holiday',
+                            'public holiday': 'Holiday',
+                            'special day': 'Holiday'
                         };
                         return aliases[raw.toLowerCase()] || raw;
                     }
@@ -19592,7 +19619,8 @@ function handleSimulatedPhotoChange(inputElement, event) {
                             'No Paid Leave': el('colNoPaid') || globalStatusColors.NoPaid || '#f97316',
                             'Maternity Leave': el('colMaternity') || globalStatusColors.Maternity || '#ec4899',
                             'Paternity Leave': el('colPaternity') || globalStatusColors.Paternity || '#3b82f6',
-                            'Special Leave': el('colSpecial') || globalStatusColors.Special || '#14b8a6'
+                            'Special Leave': el('colSpecial') || globalStatusColors.Special || '#14b8a6',
+                            'Holiday': globalStatusColors.Holiday || '#fecaca'
                         };
                         return (map[key] || 'transparent') + '88';
                     }
@@ -19644,23 +19672,29 @@ function handleSimulatedPhotoChange(inputElement, event) {
                                 autoLeaveMarksChanged = true;
                             }
 
+                            // A holiday marked in the PS Calendar is reflected in
+                            // Attendance Status automatically (highest priority).
+                            const isoDate = convertDateKeyToISO(dateKey);
+                            const calHoliday = getPSCalHolidayEntry(isoDate);
+
                             // Any approved leave covering this day (not just its first day)
                             // is reflected in Attendance Status.
-                            const isoDate = convertDateKeyToISO(dateKey);
                             const matchedApprovedLeave = getApprovedLeaveRecordOnDate(route, isoDate);
                             const leaveAttendanceType = matchedApprovedLeave
                                 ? normalizeOtAttendanceStatus(matchedApprovedLeave.type)
                                 : null;
+                            const autoAttendanceType = calHoliday ? "Holiday" : leaveAttendanceType;
 
-                            if (leaveAttendanceType) {
-                                if (draft.attendance !== leaveAttendanceType) {
-                                    draft.attendance = leaveAttendanceType;
+                            if (autoAttendanceType) {
+                                if (draft.attendance !== autoAttendanceType) {
+                                    draft.attendance = autoAttendanceType;
                                     draft.autoLeave = true;
                                     autoLeaveMarksChanged = true;
                                 }
                             } else if (draft.autoLeave) {
-                                // The leave was withdrawn or rescheduled: drop the stale marker
-                                // instead of leaving the day marked for the rest of the cycle.
+                                // The leave/holiday was withdrawn or rescheduled: drop the
+                                // stale marker instead of leaving the day marked for the
+                                // rest of the cycle.
                                 draft.attendance = defaultAttendance;
                                 delete draft.autoLeave;
                                 autoLeaveMarksChanged = true;
@@ -20209,9 +20243,14 @@ function handleSimulatedPhotoChange(inputElement, event) {
                                     displayAttendance = (d.dayName === "Fri") ? "OFF" : "-";
                                 }
 
+                                // PS Calendar holidays take priority over the stored value.
+                                const isoDate = convertDateKeyToISO(d.fullDate);
+                                const calHoliday = getPSCalHolidayEntry(isoDate);
+
                                 // Fallback to leave system for all approved leave types (O(1) lookup)
-                                if (displayAttendance === "-" || displayAttendance === "OFF" || displayAttendance === "Present" || displayAttendance === "") {
-                                    const isoDate = convertDateKeyToISO(d.fullDate);
+                                if (calHoliday) {
+                                    displayAttendance = "Holiday";
+                                } else if (displayAttendance === "-" || displayAttendance === "OFF" || displayAttendance === "Present" || displayAttendance === "") {
                                     const matchedApprovedLeave = leaveLookup[staff.email + '|' + isoDate];
 
                                     if (matchedApprovedLeave) {
@@ -20278,7 +20317,8 @@ function handleSimulatedPhotoChange(inputElement, event) {
                                     'No Paid Leave': globalStatusColors.NoPaid,
                                     'Maternity Leave': globalStatusColors.Maternity,
                                     'Paternity Leave': globalStatusColors.Paternity,
-                                    'Special Leave': globalStatusColors.Special
+                                    'Special Leave': globalStatusColors.Special,
+                                    'Holiday': globalStatusColors.Holiday
                                 };
                                 colorHex = (attColorMap[displayAttendance] || 'transparent') + '88';
 
@@ -20612,14 +20652,9 @@ function handleSimulatedPhotoChange(inputElement, event) {
 
                         if (!thead || !tbody || !tfoot) return;
 
-                        thead.innerHTML = "";
-                        tbody.innerHTML = "";
-                        tfoot.innerHTML = "";
-
                         const supervisorRoles = getSupervisorOtAllowedRoles();
                         const activeTherapists = sortStaffByModuleOrder('supervisor_ot',
                             globalRosterRepository.filter(u => u.active !== false && supervisorRoles.includes(u.position)));
-                        const activeCount = activeTherapists.length;
 
                         // 1. Build Header row
                         let hRow1 = `
@@ -20668,57 +20703,95 @@ function handleSimulatedPhotoChange(inputElement, event) {
                             otherLeaves: {}
                         }));
 
+                        // Rebuilding the same <option> markup (which also reads
+                        // localStorage) for every single cell was the main reason this
+                        // module took seconds to open. Cache one copy per status.
+                        const attendanceOptionsCache = Object.create(null);
+                        const attendanceColorCache = Object.create(null);
+                        const optionsFor = (val) => {
+                            if (attendanceOptionsCache[val] === undefined) attendanceOptionsCache[val] = buildOtAttendanceOptionsHtml(val);
+                            return attendanceOptionsCache[val];
+                        };
+                        const colorFor = (val) => {
+                            if (attendanceColorCache[val] === undefined) attendanceColorCache[val] = getOtAttColor(val);
+                            return attendanceColorCache[val];
+                        };
+
+                        // Prepare each therapist's month container once instead of once per cell.
+                        const staffMeta = activeTherapists.map((staff, idx) => {
+                            if (!globalAdminComparativeDatabase[staff.email]) globalAdminComparativeDatabase[staff.email] = {};
+                            if (!globalAdminComparativeDatabase[staff.email][globalOTSelectedYear]) globalAdminComparativeDatabase[staff.email][globalOTSelectedYear] = {};
+                            if (!globalAdminComparativeDatabase[staff.email][globalOTSelectedYear][globalOTSelectedMonth]) {
+                                globalAdminComparativeDatabase[staff.email][globalOTSelectedYear][globalOTSelectedMonth] = {};
+                            }
+                            return {
+                                staff: staff,
+                                username: staff.username,
+                                totals: therapistTotals[idx],
+                                adminMonth: globalAdminComparativeDatabase[staff.email][globalOTSelectedYear][globalOTSelectedMonth],
+                                shifts: activeCompiledShiftSchedules[staff.email] || null
+                            };
+                        });
+
                         // Pre-index approved leaves for O(1) lookup by email|date.
                         // Indexes every day of each leave range, not only its first day.
                         const leaveLookup = buildApprovedLeaveDateIndex();
 
-                        datesList.forEach(d => {
-                            const tr = document.createElement('tr');
+                        // Precompute per-date facts once instead of once per cell.
+                        const dateMeta = datesList.map(d => {
+                            const isoDate = convertDateKeyToISO(d.fullDate);
+                            return {
+                                fullDate: d.fullDate,
+                                dayName: d.dayName,
+                                isoDate: isoDate,
+                                dateId: d.fullDate.replace(/\//g, '_'),
+                                isFri: d.dayName === 'Fri',
+                                calHoliday: getPSCalHolidayEntry(isoDate)
+                            };
+                        });
+
+                        // Build the whole body as one string, then write it once.
+                        let bodyHtml = '';
+                        dateMeta.forEach(meta => {
                             let rowHtml = `
-            <td style="text-align:left; font-weight:700;">${d.fullDate}</td>
-            <td style="font-weight:600;">${lookupTranslationValue(d.dayName)}</td>
-        `;
+            <tr>
+                <td style="text-align:left; font-weight:700;">${meta.fullDate}</td>
+                <td style="font-weight:600;">${lookupTranslationValue(meta.dayName)}</td>`;
 
-                            activeTherapists.forEach((staff, idx) => {
-                                if (!globalAdminComparativeDatabase[staff.email]) globalAdminComparativeDatabase[staff.email] = {};
-                                if (!globalAdminComparativeDatabase[staff.email][globalOTSelectedYear]) globalAdminComparativeDatabase[staff.email][globalOTSelectedYear] = {};
-                                if (!globalAdminComparativeDatabase[staff.email][globalOTSelectedYear][globalOTSelectedMonth]) {
-                                    globalAdminComparativeDatabase[staff.email][globalOTSelectedYear][globalOTSelectedMonth] = {};
-                                }
-
-                                const adminSubmissions = globalAdminComparativeDatabase[staff.email][globalOTSelectedYear][globalOTSelectedMonth];
-                                const isFri = (d.dayName === "Fri");
-                                const cell = adminSubmissions[d.fullDate] || { patients150: 0, patients200: 0, hours: 0, attendance: isFri ? "OFF" : "Present", notes: "" };
+                            staffMeta.forEach(sm => {
+                                const staff = sm.staff;
+                                const cell = sm.adminMonth[meta.fullDate] || { patients150: 0, patients200: 0, hours: 0, attendance: meta.isFri ? "OFF" : "Present", notes: "" };
 
                                 // Default Patients value to 0 instead of empty
                                 const p150Val = (cell.patients150 !== "" && cell.patients150 !== undefined) ? cell.patients150 : 0;
                                 const p200Val = (cell.patients200 !== "" && cell.patients200 !== undefined) ? cell.patients200 : 0;
 
                                 // Find Approved Leaves (O(1) lookup)
-                                const isoDate = convertDateKeyToISO(d.fullDate);
-                                const matchedApprovedLeave = leaveLookup[staff.email + '|' + isoDate];
+                                const matchedApprovedLeave = leaveLookup[staff.email + '|' + meta.isoDate];
 
-                                // Find Regular Roster OFF schedules 
-                                const rosterShift = (activeCompiledShiftSchedules[staff.email] && activeCompiledShiftSchedules[staff.email][isoDate]) || "";
-                                const isRosterOff = (rosterShift === "OFF");
+                                // Find Regular Roster OFF schedules
+                                const rosterShift = (sm.shifts && sm.shifts[meta.isoDate]) || "";
+                                const isRosterOff = (rosterShift === "OFF" || rosterShift === "HOLIDAY");
 
-                                let selectedAttendance = cell.attendance || (isFri ? "OFF" : "Present");
-                                if (matchedApprovedLeave) {
-                                    selectedAttendance = matchedApprovedLeave.type; // Auto-sync leave status has highest priority
+                                let selectedAttendance = cell.attendance || (meta.isFri ? "OFF" : "Present");
+                                if (meta.calHoliday) {
+                                    selectedAttendance = "Holiday"; // PS Calendar holiday has highest priority
+                                } else if (matchedApprovedLeave) {
+                                    selectedAttendance = matchedApprovedLeave.type; // Auto-sync leave status has next priority
                                 } else if (isRosterOff) {
                                     selectedAttendance = "OFF"; // Auto-sync OFF day status has next priority
-                                } else if (isFri) {
+                                } else if (meta.isFri) {
                                     selectedAttendance = "OFF"; // Friday default has next priority
                                 }
                                 selectedAttendance = normalizeOtAttendanceStatus(selectedAttendance);
 
                                 // Check if date is past therapist's Last Working Day
-                                const isPastLastDay = isDateAfterLastWorkingDay(d.fullDate, staff.lastDayOfWorking);
+                                const isPastLastDay = isDateAfterLastWorkingDay(meta.fullDate, staff.lastDayOfWorking);
                                 const disabledAttr = isPastLastDay ? "disabled" : "";
                                 const cellStyle = isPastLastDay ? "background:rgba(239, 68, 68, 0.05); opacity:0.75;" : "";
 
                                 // Calculate totals dynamically based on the current active status
-                                const tTotal = therapistTotals[idx];
+                                const tTotal = sm.totals;
                                 if (selectedAttendance === "Present") {
                                     tTotal.present++;
                                     tTotal.sum150 += parseFloat(p150Val) || 0;
@@ -20737,10 +20810,10 @@ function handleSimulatedPhotoChange(inputElement, event) {
                                     tTotal.otherLeaves[selectedAttendance] = (tTotal.otherLeaves[selectedAttendance] || 0) + 1;
                                 }
 
-                                const input150Id = `sup_150_${staff.username}_${d.fullDate.replace(/\//g, '_')}`;
-                                const input200Id = `sup_200_${staff.username}_${d.fullDate.replace(/\//g, '_')}`;
-                                const inputAttId = `sup_att_${staff.username}_${d.fullDate.replace(/\//g, '_')}`;
-                                const inputNotesId = `sup_notes_${staff.username}_${d.fullDate.replace(/\//g, '_')}`;
+                                const input150Id = `sup_150_${sm.username}_${meta.dateId}`;
+                                const input200Id = `sup_200_${sm.username}_${meta.dateId}`;
+                                const inputAttId = `sup_att_${sm.username}_${meta.dateId}`;
+                                const inputNotesId = `sup_notes_${sm.username}_${meta.dateId}`;
 
                                 rowHtml += `
                 <td style="${cellStyle}">
@@ -20749,20 +20822,20 @@ function handleSimulatedPhotoChange(inputElement, event) {
                 <td style="${cellStyle}">
                     <input type="number" id="${input200Id}" value="${p200Val}" style="width:45px; text-align:center; font-size:10px; border:1px solid var(--border); border-radius:4px;" ${disabledAttr} onfocus="this.select()">
                 </td>
-                <td style="background:${getOtAttColor(selectedAttendance)}; ${cellStyle}">
-                    <select id="${inputAttId}" class="ot-select-attendance" style="width:90px; font-size:9px;" ${disabledAttr} onchange="document.getElementById('${inputAttId}').parentElement.style.background=getOtAttColor(this.value);supervisorAutoSaveSingleCell('${staff.email}','${d.fullDate}','${input150Id}','${input200Id}','${inputAttId}','${inputNotesId}')">
-                        ${buildOtAttendanceOptionsHtml(selectedAttendance)}
+                <td style="background:${colorFor(selectedAttendance)}; ${cellStyle}">
+                    <select id="${inputAttId}" class="ot-select-attendance" style="width:90px; font-size:9px;" ${disabledAttr} onchange="document.getElementById('${inputAttId}').parentElement.style.background=getOtAttColor(this.value);supervisorAutoSaveSingleCell('${staff.email}','${meta.fullDate}','${input150Id}','${input200Id}','${inputAttId}','${inputNotesId}')">
+                        ${optionsFor(selectedAttendance)}
                     </select>
                 </td>
                 <td style="${cellStyle}">
                     <input type="text" id="${inputNotesId}" value="${cell.notes || ''}" placeholder="${isPastLastDay ? 'Ended' : 'Remarks...'}" style="width:80px; font-size:9px; border:1px solid var(--border); border-radius:4px; padding:2px;" ${disabledAttr} onfocus="this.select()">
-                </td>
-            `;
+                </td>`;
                             });
 
-                            tr.innerHTML = rowHtml;
-                            tbody.appendChild(tr);
+                            bodyHtml += rowHtml + `</tr>`;
                         });
+
+                        tbody.innerHTML = bodyHtml;
 
                         // 2. Render all dynamic Totals and Status counts in the footer
                         const adminBgCol = (type) => getOtAttColor(type) || '#cbd5e188';
@@ -20814,6 +20887,10 @@ function handleSimulatedPhotoChange(inputElement, event) {
                         tfoot.innerHTML = total150Row + "</tr>" + total200Row + "</tr>" + totalOtRow + "</tr>" +
                             attendanceRow + "</tr>" + sickRow + "</tr>" + offRow + "</tr>" +
                             frlRow + "</tr>" + annualRow + "</tr>" + absentRow + "</tr>" + otherLeaveRows;
+
+                        // Keep the comparison pickers in sync with the visible roster.
+                        populateSupervisorComparisonRoleOptions();
+                        populateSupervisorComparisonTherapistOptions(activeTherapists);
                     }
 
                     function commitAllSupervisorAdminOverwrites() {
@@ -20822,7 +20899,10 @@ function handleSimulatedPhotoChange(inputElement, event) {
                         synchronizeWorkspaceCoreStatus();
                     }
                     function supervisorSaveAllGridData() {
-                        const activeTherapists = globalRosterRepository.filter(u => u.position === "Physiotherapist" || u.position === "Head of Physio" || u.position === "Admin" || u.position === "General Manager");
+                        // Match the exact roster the grid rendered, including any roles
+                        // the admin enabled in the Supervisor OT role configuration.
+                        const supervisorRoles = getSupervisorOtAllowedRoles();
+                        const activeTherapists = globalRosterRepository.filter(u => u.active !== false && supervisorRoles.includes(u.position));
                         const datesList = generateOTTimesheet31DaysList();
 
                         // Process daily override cell records
@@ -20906,6 +20986,87 @@ function handleSimulatedPhotoChange(inputElement, event) {
                             renderSupervisorMultiTherapistOTGrid();
                         }, 100);
                     }
+                    function getSupervisorComparisonRoster() {
+                        const supervisorRoles = getSupervisorOtAllowedRoles();
+                        return globalRosterRepository.filter(u => u.active !== false && supervisorRoles.includes(u.position));
+                    }
+
+                    function populateSupervisorComparisonRoleOptions() {
+                        const roleSel = document.getElementById('supervisorCompareRoleSelect');
+                        if (!roleSel) return;
+                        const roster = getSupervisorComparisonRoster();
+                        const orderedRoles = getSupervisorOtAllowedRoles().slice();
+                        const available = new Set(roster.map(t => t.position).filter(Boolean));
+                        // Keep the configured role order, then append any extra roles
+                        // that exist on the roster but are not in the saved order.
+                        const roles = orderedRoles.filter(r => available.has(r));
+                        roster.forEach(t => {
+                            if (t.position && !roles.includes(t.position)) roles.push(t.position);
+                        });
+
+                        const previous = roleSel.value || 'all';
+                        let html = '<option value="all">All Roles</option>';
+                        roles.forEach(r => {
+                            html += `<option value="${escHtml(r)}">${escHtml(r)}</option>`;
+                        });
+                        roleSel.innerHTML = html;
+                        roleSel.value = roles.includes(previous) ? previous : 'all';
+                    }
+
+                    function populateSupervisorComparisonTherapistOptions(therapists, opts) {
+                        const sel = document.getElementById('supervisorCompareTherapistSelect');
+                        if (!sel) return;
+                        opts = opts || {};
+                        const roleSel = document.getElementById('supervisorCompareRoleSelect');
+                        const selectedRole = roleSel ? roleSel.value : 'all';
+
+                        let list = Array.isArray(therapists) ? therapists.slice() : getSupervisorComparisonRoster();
+                        if (selectedRole && selectedRole !== 'all') {
+                            list = list.filter(t => t && t.position === selectedRole);
+                        }
+                        // Some imported/legacy roster records have no `name`, so only
+                        // require an email and fall back to username/email for the label.
+                        list = list.filter(t => t && t.email);
+
+                        const initialized = sel.dataset.compareInitialized === '1';
+                        const hadTherapists = sel.dataset.compareHadTherapists === '1';
+                        const previous = initialized ? sel.value : '';
+                        const allLabel = (selectedRole && selectedRole !== 'all')
+                            ? `All Therapists (${selectedRole})`
+                            : 'All Therapists';
+                        let html = `<option value="all">${escHtml(allLabel)}</option>`;
+                        list.forEach(t => {
+                            const label = t.name || t.username || t.email;
+                            html += `<option value="${escHtml(t.email)}">${escHtml(label)}</option>`;
+                        });
+                        sel.innerHTML = html;
+
+                        const optionExists = Array.from(sel.options).some(o => o.value === previous);
+                        if (opts.selectAll) {
+                            // Picking a role compares everyone in it until a specific
+                            // therapist is chosen.
+                            sel.value = 'all';
+                        } else if (previous && previous !== 'all' && optionExists) {
+                            sel.value = previous;
+                        } else if (previous === 'all' && hadTherapists) {
+                            // "All Therapists" is only a real user choice once a roster
+                            // was actually available; otherwise it is just the markup
+                            // default and we still want to open on one therapist.
+                            sel.value = 'all';
+                        } else {
+                            // First open (or the chosen therapist left the role): default
+                            // to one therapist so the report is not every therapist at once.
+                            sel.value = list.length ? list[0].email : 'all';
+                        }
+                        sel.dataset.compareInitialized = '1';
+                        if (list.length > 0) sel.dataset.compareHadTherapists = '1';
+                    }
+
+                    function onSupervisorCompareRoleChange() {
+                        populateSupervisorComparisonTherapistOptions(null, { selectAll: true });
+                        triggerActiveTimesheetComparison();
+                    }
+
                     function triggerActiveTimesheetComparison() {
                         const tbody = document.getElementById('supervisorComparisonReportTableBody');
                         const reportBox = document.getElementById('reconciliationComparisonReportBox');
@@ -20914,43 +21075,116 @@ function handleSimulatedPhotoChange(inputElement, event) {
                         tbody.innerHTML = "";
                         reportBox.classList.add('hidden');
 
-                        const activeTherapists = globalRosterRepository.filter(u => u.position === "Physiotherapist" || u.position === "Head of Physio" || u.position === "Admin" || u.position === "General Manager");
+                        const compareSelect = document.getElementById('supervisorCompareTherapistSelect');
+                        const roleSelectEl = document.getElementById('supervisorCompareRoleSelect');
+                        const comparisonRoster = getSupervisorComparisonRoster();
+                        // The pickers may not have been populated yet if compare was
+                        // triggered before the supervisor grid finished rendering, or
+                        // they may have been built while the roster was still empty.
+                        if (roleSelectEl && roleSelectEl.options.length <= 1) {
+                            populateSupervisorComparisonRoleOptions();
+                        }
+                        if (compareSelect && comparisonRoster.length > 0 &&
+                            (compareSelect.dataset.compareInitialized !== '1' || compareSelect.options.length <= 1)) {
+                            populateSupervisorComparisonTherapistOptions();
+                        }
+
+                        const selectedRole = roleSelectEl ? roleSelectEl.value : 'all';
+                        const selectedEmail = compareSelect ? compareSelect.value : 'all';
+
+                        // Use the same configurable roster as the grid so the pickers and
+                        // the comparison always agree on who can be compared.
+                        let activeTherapists = comparisonRoster;
+                        if (selectedRole && selectedRole !== 'all') {
+                            activeTherapists = activeTherapists.filter(t => t.position === selectedRole);
+                        }
+                        if (selectedEmail && selectedEmail !== 'all') {
+                            activeTherapists = activeTherapists.filter(t => t.email === selectedEmail);
+                        }
+                        let focusName = 'All Therapists';
+                        if (activeTherapists.length === 1) {
+                            focusName = activeTherapists[0].name;
+                        } else if (selectedRole && selectedRole !== 'all') {
+                            focusName = `${selectedRole} (${activeTherapists.length} therapists)`;
+                        }
+
                         const datesList = generateOTTimesheet31DaysList();
                         const leaveLookup = buildApprovedLeaveDateIndex();
+                        const num = (v) => {
+                            const n = parseFloat(v);
+                            return isNaN(n) ? 0 : n;
+                        };
                         let discrepancyCount = 0;
+
+                        if (activeTherapists.length === 0) {
+                            tbody.innerHTML = `
+            <tr>
+                <td colspan="6" style="text-align:center; color:var(--text-muted); font-weight:700; padding:15px; font-size:11px;">
+                    No therapist is available for comparison${(selectedRole && selectedRole !== 'all') ? ' in ' + escHtml(selectedRole) : ''}.
+                </td>
+            </tr>
+        `;
+                            return;
+                        }
 
                         datesList.forEach(d => {
                             const dateKey = d.fullDate;
+                            const isoDate = convertDateKeyToISO(dateKey);
+                            const isFri = (d.dayName === "Fri");
+                            const calHoliday = getPSCalHolidayEntry(isoDate);
 
                             activeTherapists.forEach(staff => {
+                                const therapistRecord = globalTherapistOTSubmissions[staff.email]?.[globalOTSelectedYear]?.[globalOTSelectedMonth]?.[dateKey];
+                                const adminRecord = globalAdminComparativeDatabase[staff.email]?.[globalOTSelectedYear]?.[globalOTSelectedMonth]?.[dateKey];
+
+                                // Nothing was tracked on either side for this day → no reason
+                                // to list it as a discrepancy.
+                                if (!therapistRecord && !adminRecord) return;
+
                                 // Therapist submissions (Master OT)
-                                const therapistData = (globalTherapistOTSubmissions[staff.email]?.[globalOTSelectedYear]?.[globalOTSelectedMonth]?.[dateKey]) ||
+                                const therapistData = therapistRecord ||
                                     { patients150: "", patients200: "", hours: "", attendance: "", notes: "" };
 
                                 // Supervisor logs (Admin Ledger)
-                                const adminData = (globalAdminComparativeDatabase[staff.email]?.[globalOTSelectedYear]?.[globalOTSelectedMonth]?.[dateKey]) ||
+                                const adminData = adminRecord ||
                                     { patients150: "", patients200: "", hours: "", attendance: "", notes: "" };
 
-                                const isoDate = convertDateKeyToISO(dateKey);
                                 const matchedApprovedLeave = leaveLookup[staff.email + '|' + isoDate];
                                 const rosterShift = (activeCompiledShiftSchedules[staff.email] && activeCompiledShiftSchedules[staff.email][isoDate]) || "";
-                                const isRosterOff = (rosterShift === "OFF");
+                                const isRosterOff = (rosterShift === "OFF" || rosterShift === "HOLIDAY");
 
-                                let expectedAttendanceTherapist = normalizeOtAttendanceStatus(therapistData.attendance);
-                                let expectedAttendanceAdmin = normalizeOtAttendanceStatus(adminData.attendance);
+                                // Treat a blank cell as the day's default so an untouched
+                                // ledger no longer flags every working day as a mismatch.
+                                let defaultAttendance = isFri ? "OFF" : "Present";
+                                if (calHoliday) defaultAttendance = "Holiday";
+                                else if (matchedApprovedLeave) defaultAttendance = normalizeOtAttendanceStatus(matchedApprovedLeave.type);
+                                else if (isRosterOff) defaultAttendance = "OFF";
 
-                                if (matchedApprovedLeave) {
+                                let expectedAttendanceTherapist = normalizeOtAttendanceStatus(therapistData.attendance) || defaultAttendance;
+                                let expectedAttendanceAdmin = normalizeOtAttendanceStatus(adminData.attendance) || defaultAttendance;
+
+                                if (calHoliday) {
+                                    expectedAttendanceTherapist = "Holiday";
+                                    expectedAttendanceAdmin = "Holiday";
+                                } else if (matchedApprovedLeave) {
                                     const leaveAtt = normalizeOtAttendanceStatus(matchedApprovedLeave.type);
                                     expectedAttendanceTherapist = leaveAtt;
                                     expectedAttendanceAdmin = leaveAtt;
                                 } else if (isRosterOff) {
                                     expectedAttendanceTherapist = "OFF";
                                     expectedAttendanceAdmin = "OFF";
+                                } else if (isFri) {
+                                    expectedAttendanceTherapist = "OFF";
+                                    expectedAttendanceAdmin = "OFF";
                                 }
 
                                 const mismatchList = [];
-                                if (String(therapistData.patients150) !== String(adminData.patients150)) mismatchList.push("Patients 150");
-                                if (String(therapistData.patients200) !== String(adminData.patients200)) mismatchList.push("Patients 200");
+                                const t150 = num(therapistData.patients150);
+                                const a150 = num(adminData.patients150);
+                                const t200 = num(therapistData.patients200);
+                                const a200 = num(adminData.patients200);
+                                if (t150 !== a150) mismatchList.push("Patients 150");
+                                if (t200 !== a200) mismatchList.push("Patients 200");
                                 if (String(expectedAttendanceTherapist) !== String(expectedAttendanceAdmin)) mismatchList.push("Attendance Status");
 
                                 if (mismatchList.length > 0) {
@@ -20960,14 +21194,14 @@ function handleSimulatedPhotoChange(inputElement, event) {
 
                                     const metricsStr = mismatchList.map(m => `<strong>${m}</strong>`).join(", ");
                                     const therapistDisplay = mismatchList.map(m => {
-                                        if (m === "Patients 150") return therapistData.patients150 || "0";
-                                        if (m === "Patients 200") return therapistData.patients200 || "0";
+                                        if (m === "Patients 150") return t150;
+                                        if (m === "Patients 200") return t200;
                                         return expectedAttendanceTherapist || "None";
                                     }).join(" / ");
 
                                     const adminDisplay = mismatchList.map(m => {
-                                        if (m === "Patients 150") return adminData.patients150 || "0";
-                                        if (m === "Patients 200") return adminData.patients200 || "0";
+                                        if (m === "Patients 150") return a150;
+                                        if (m === "Patients 200") return a200;
                                         return expectedAttendanceAdmin || "None";
                                     }).join(" / ");
 
@@ -20993,15 +21227,15 @@ function handleSimulatedPhotoChange(inputElement, event) {
                             tbody.innerHTML = `
             <tr>
                 <td colspan="6" style="text-align:center; color:var(--success); font-weight:700; padding:15px; font-size:11px;">
-                    ✅ Excellent! All Submitted timesheets and Admin Overtime Ledgers match perfectly.
+                    ✅ Excellent! All submitted timesheets and admin overtime ledgers match perfectly for ${escHtml(focusName)}.
                 </td>
             </tr>
         `;
                             reportBox.className = "broadcast-alert-banner success";
-                            reportBox.innerHTML = `<div><strong>[MATCH PERFECT]</strong> All active timesheets match the supervisor manual ledger exactly.</div>`;
+                            reportBox.innerHTML = `<div><strong>[MATCH PERFECT]</strong> ${escHtml(focusName)} matches the supervisor ledger exactly.</div>`;
                         } else {
                             reportBox.className = "broadcast-alert-banner urgent";
-                            reportBox.innerHTML = `<div><strong>[DISCREPANCIES DETECTED]</strong> Found ${discrepancyCount} data mismatches between submitted timesheets and supervisor overrides. Resolve them below.</div>`;
+                            reportBox.innerHTML = `<div><strong>[DISCREPANCIES DETECTED]</strong> Found ${discrepancyCount} data mismatch(es) for <strong>${escHtml(focusName)}</strong>. Resolve them below.</div>`;
                         }
                         reportBox.classList.remove('hidden');
                     }
@@ -21120,11 +21354,13 @@ function handleSimulatedPhotoChange(inputElement, event) {
                                 const cell = adminSubmissions[d.fullDate] || { patients150: 0, patients200: 0, hours: 0, attendance: "Present", notes: "" };
                                 const isoDate = convertDateKeyToISO(d.fullDate);
                                 const matchedApprovedLeave = leaveLookup[staff.email + '|' + isoDate];
+                                const calHoliday = getPSCalHolidayEntry(isoDate);
                                 const rosterShift = (activeCompiledShiftSchedules[staff.email] && activeCompiledShiftSchedules[staff.email][isoDate]) || "";
-                                const isRosterOff = (rosterShift === "OFF");
+                                const isRosterOff = (rosterShift === "OFF" || rosterShift === "HOLIDAY");
                                 const isFri = (d.dayName === "Fri");
                                 let selectedAttendance = cell.attendance || (isFri ? "OFF" : "Present");
-                                if (matchedApprovedLeave) { selectedAttendance = matchedApprovedLeave.type; }
+                                if (calHoliday) { selectedAttendance = "Holiday"; }
+                                else if (matchedApprovedLeave) { selectedAttendance = matchedApprovedLeave.type; }
                                 else if (isRosterOff) { selectedAttendance = "OFF"; }
                                 else if (isFri) { selectedAttendance = "OFF"; }
                                 selectedAttendance = normalizeOtAttendanceStatus(selectedAttendance);
@@ -21173,7 +21409,7 @@ function handleSimulatedPhotoChange(inputElement, event) {
                         });
 
                         const pdfOtherBg = (t) => {
-                            const map = { 'Umrah Leave': 'Umrah', 'Hajj Leave': 'Hajj', 'No Paid Leave': 'NoPaid', 'Maternity Leave': 'Maternity', 'Paternity Leave': 'Paternity', 'Special Leave': 'Special', 'Family Leave': 'FRL', 'Family Responsibility Leave': 'FRL' };
+                            const map = { 'Umrah Leave': 'Umrah', 'Hajj Leave': 'Hajj', 'No Paid Leave': 'NoPaid', 'Maternity Leave': 'Maternity', 'Paternity Leave': 'Paternity', 'Special Leave': 'Special', 'Family Leave': 'FRL', 'Family Responsibility Leave': 'FRL', 'Holiday': 'Holiday' };
                             return (globalStatusColors && globalStatusColors[map[t]]) || '#cbd5e1';
                         };
                         const allOtherTypes = new Set();
@@ -21234,12 +21470,14 @@ function handleSimulatedPhotoChange(inputElement, event) {
 
                                 const isoDate = convertDateKeyToISO(d.fullDate);
                                 const matchedApprovedLeave = leaveLookup[staff.email + '|' + isoDate];
+                                const calHoliday = getPSCalHolidayEntry(isoDate);
                                 const rosterShift = (activeCompiledShiftSchedules[staff.email] && activeCompiledShiftSchedules[staff.email][isoDate]) || "";
-                                const isRosterOff = (rosterShift === "OFF");
+                                const isRosterOff = (rosterShift === "OFF" || rosterShift === "HOLIDAY");
                                 const isFri = (d.dayName === "Fri");
 
                                 let selectedAttendance = cell.attendance || (isFri ? "OFF" : "Present");
-                                if (matchedApprovedLeave) { selectedAttendance = matchedApprovedLeave.type; }
+                                if (calHoliday) { selectedAttendance = "Holiday"; }
+                                else if (matchedApprovedLeave) { selectedAttendance = matchedApprovedLeave.type; }
                                 else if (isRosterOff) { selectedAttendance = "OFF"; }
                                 else if (isFri) { selectedAttendance = "OFF"; }
                                 selectedAttendance = normalizeOtAttendanceStatus(selectedAttendance);
@@ -21461,6 +21699,9 @@ function handleSimulatedPhotoChange(inputElement, event) {
                             tasDays.forEach(d => {
                                 const cell = submissions[d.dateStr];
                                 if (!cell) return;
+                                // Public holidays are non-working days even when the
+                                // stored ledger cell still says Present.
+                                if (getPSCalHolidayEntry(convertDateKeyToISO(d.dateStr))) return;
                                 if (cell.attendance === 'Present') {
                                     present++;
                                     sum150 += parseFloat(cell.patients150) || 0;
