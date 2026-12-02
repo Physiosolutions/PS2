@@ -20838,7 +20838,12 @@ function handleSimulatedPhotoChange(inputElement, event) {
                         tbody.innerHTML = bodyHtml;
 
                         // 2. Render all dynamic Totals and Status counts in the footer
-                        const adminBgCol = (type) => getOtAttColor(type) || '#cbd5e188';
+                        // getOtAttColor appends a translucency suffix; the frozen footer
+                        // labels need an opaque colour so scrolled cells cannot show through.
+                        const adminBgCol = (type) => {
+                            const c = getOtAttColor(type);
+                            return /^#[0-9a-f]{6}/i.test(c) ? c.slice(0, 7) : 'var(--bg-inner)';
+                        };
                         let total150Row = `<tr><td colspan="2" style="text-align:right; font-weight:800; color:var(--text-heading);">SUM 150 PATIENTS</td>`;
                         let total200Row = `<tr><td colspan="2" style="text-align:right; font-weight:800; color:var(--text-heading);">SUM 200 PATIENTS</td>`;
                         let totalOtRow = `<tr><td colspan="2" style="text-align:right; font-weight:800; color:var(--primary);">OVERTIME TOTAL HOURS</td>`;

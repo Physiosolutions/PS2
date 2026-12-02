@@ -5417,7 +5417,9 @@ padding: 10px 16px !important;
    show through, and the hover tint must still apply on top of it. */
 #supervisorOTGridBody tr td:nth-child(1),
 #supervisorOTGridBody tr td:nth-child(2) {
-    background: var(--bg-surface);
+    /* Must be fully opaque: --bg-surface is translucent and lets the
+       scrolled therapist cells show through the frozen columns. */
+    background: var(--bg-inner);
 }
 
 #supervisorOTGridBody tr:hover td:nth-child(1),
@@ -5431,7 +5433,7 @@ padding: 10px 16px !important;
     left: 0;
     z-index: 5;
     min-width: 162px;
-    background: var(--bg-surface);
+    background: var(--bg-inner);
 }
 
 /* A soft divider marks where the frozen columns end. */
